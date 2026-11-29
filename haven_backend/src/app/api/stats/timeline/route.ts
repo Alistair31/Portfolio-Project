@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { requireRole, STAFF_ROLES } from '@/lib/auth'
 import { Prisma } from '@/generated/prisma/client'
+import { resolveStaffSchool } from '@/lib/staffScope'
 
 type Period = 'week' | 'month' | 'year'
 
@@ -20,14 +21,9 @@ export async function GET(request: Request) {
 
     const isRectorat = user.role === 'RECTORAT'
 
-    let schoolCode: string | undefined
-    if (!isRectorat) {
-      const staffUser = await db.user.findUnique({
-        where:  { id: user.id },
-        select: { schoolCode: true },
-      })
-      schoolCode = staffUser?.schoolCode
-    }
+    // null pour le RECTORAT ; sinon toujours un code d'école (cf. S14).
+    const schoolCode = await resolveStaffSchool(user)
+    if (schoolCode instanceof Response) return schoolCode
 
     // Chaque période définit la granularité SQL et la fenêtre temporelle
     const config = {

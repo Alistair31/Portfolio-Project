@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { requireRole, STAFF_ROLES } from '@/lib/auth'
+import { resolveStaffSchool } from '@/lib/staffScope'
 
 export async function GET(request: Request) {
   const user = requireRole(request, STAFF_ROLES)
@@ -8,14 +9,9 @@ export async function GET(request: Request) {
   try {
     const isRectorat = user.role === 'RECTORAT'
 
-    let schoolCode: string | undefined
-    if (!isRectorat) {
-      const staffUser = await db.user.findUnique({
-        where: { id: user.id },
-        select: { schoolCode: true },
-      })
-      schoolCode = staffUser?.schoolCode
-    }
+    // null pour le RECTORAT ; sinon toujours un code d'école (cf. S14).
+    const schoolCode = await resolveStaffSchool(user)
+    if (schoolCode instanceof Response) return schoolCode
 
     const reports = await db.report.findMany({
       where: isRectorat
@@ -49,7 +45,8 @@ export async function GET(request: Request) {
       byGravity[r.gravity] = (byGravity[r.gravity] ?? 0) + 1
 
       if (isRectorat) {
-        const sc = r.author.schoolCode
+        // Un élève a toujours une école ; le repli évite une clé "null" si ce n'était plus le cas.
+        const sc = r.author.schoolCode ?? 'INCONNU'
         if (!schoolMap[sc]) schoolMap[sc] = { total: 0, pending: 0, inProgress: 0, closed: 0 }
         schoolMap[sc].total++
         if (r.status === 'PENDING')     schoolMap[sc].pending++
