@@ -160,7 +160,8 @@ class _AdminPageState extends State<AdminPage> {
                       const SizedBox(height: 4),
                       Text(user?['email'] as String? ?? '—',
                         style: const TextStyle(fontSize: 13, color: AppColors.corduroy)),
-                      Text('${user?['schoolCode']} · ${user?['className']}',
+                      // schoolCode est null pour un parent (pas d'établissement).
+                      Text('${user?['schoolCode'] ?? '—'} · ${user?['className']}',
                         style: const TextStyle(fontSize: 12, color: AppColors.edward)),
                       const SizedBox(height: 14),
                       Row(

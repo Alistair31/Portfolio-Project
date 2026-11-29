@@ -1,7 +1,7 @@
 export type AnonymityLevel = 'NONE' | 'NAME_HIDDEN' | 'NAME_AND_CLASS_HIDDEN' | 'FULLY_ANONYMOUS'
 
 export function applyAnonymity(
-  author: { name: string; className: string; schoolCode?: string },
+  author: { name: string; className: string; schoolCode?: string | null },
   level: AnonymityLevel
 ): { name: string | null; className: string | null; schoolCode?: string | null } {
   switch (level) {

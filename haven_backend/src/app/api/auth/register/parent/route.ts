@@ -69,7 +69,8 @@ export async function POST(request: Request) {
         name,
         role:      'PARENT',
         className: '',
-        schoolCode: '',
+        // Pas d'établissement pour un parent : null plutôt que '' (clé étrangère vers School).
+        schoolCode: null,
       },
       select: { id: true },
     })

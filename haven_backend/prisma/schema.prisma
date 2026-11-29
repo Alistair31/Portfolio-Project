@@ -60,7 +60,10 @@ model User {
   passwordHash String
   name         String
   className    String
-  schoolCode   String
+  // Clé étrangère vers School.code. null = utilisateur sans établissement (PARENT).
+  // Restrict : impossible de supprimer une école à laquelle des comptes sont rattachés.
+  schoolCode   String?
+  school       School?  @relation(fields: [schoolCode], references: [code], onDelete: Restrict)
   role         Role
   fcmToken     String?
   parentCode   String?  @unique
@@ -200,4 +203,6 @@ model School {
   name      String
   type      SchoolType @default(MIXED)
   createdAt DateTime   @default(now())
+
+  users User[]
 }
