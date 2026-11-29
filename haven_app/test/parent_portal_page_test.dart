@@ -1,9 +1,28 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:haven_app/pages/parent_portal_page.dart';
 
+/// Réponse type de GET /api/reports/track.
+Map<String, dynamic> fakeReport({String status = 'IN_PROGRESS'}) => {
+      'type': 'CYBER',
+      'status': status,
+      'createdAt': '2026-11-20T08:30:00.000Z',
+      'updatedAt': '2026-11-21T14:05:00.000Z',
+      'timeline': [
+        {'status': 'IN_PROGRESS', 'at': '2026-11-21T14:05:00.000Z'},
+      ],
+    };
+
 void main() {
-  Widget buildPage() => const MaterialApp(home: ParentPortalPage());
+  Widget buildPage({Future<Map<String, dynamic>> Function(String)? track}) =>
+      MaterialApp(home: ParentPortalPage(trackReport: track ?? (_) async => fakeReport()));
+
+  Future<void> submitCode(WidgetTester tester, String code) async {
+    await tester.enterText(find.byType(TextField), code);
+    await tester.tap(find.text('Accéder au suivi'));
+  }
 
   testWidgets('shows code entry screen initially', (tester) async {
     await tester.pumpWidget(buildPage());
@@ -25,64 +44,85 @@ void main() {
     await tester.pump();
 
     expect(find.text('Saisis un code de suivi.'), findsOneWidget);
-    // Code entry screen is still visible
     expect(find.text('Suivi du signalement'), findsNothing);
   });
 
-  testWidgets('shows loading indicator after entering code', (tester) async {
-    await tester.pumpWidget(buildPage());
+  testWidgets('sends the trimmed code and shows a loading indicator while waiting', (tester) async {
+    final completer = Completer<Map<String, dynamic>>();
+    String? received;
+    await tester.pumpWidget(buildPage(track: (code) {
+      received = code;
+      return completer.future;
+    }));
 
-    await tester.enterText(find.byType(TextField), 'HVN-AB12-CD34');
-    await tester.tap(find.text('Accéder au suivi'));
-    await tester.pump(); // after tap, _loading = true
+    await submitCode(tester, '  HVN-AB12-CD34  ');
+    await tester.pump();
 
+    expect(received, 'HVN-AB12-CD34');
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
-    // Advance past the pending Future.delayed so the test can clean up cleanly.
-    await tester.pump(const Duration(milliseconds: 700));
+    completer.complete(fakeReport());
+    await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
-  testWidgets('shows tracking view after 600ms delay', (tester) async {
+  testWidgets('shows tracking view with type and status once the API answers', (tester) async {
     await tester.pumpWidget(buildPage());
 
-    await tester.enterText(find.byType(TextField), 'HVN-AB12-CD34');
-    await tester.tap(find.text('Accéder au suivi'));
-    await tester.pump();                                    // kick off Future.delayed
-    await tester.pump(const Duration(milliseconds: 700));  // advance past 600ms
+    await submitCode(tester, 'HVN-AB12-CD34');
+    await tester.pumpAndSettle();
 
     expect(find.text('Suivi du signalement'), findsOneWidget);
     expect(find.text('Accéder au suivi'), findsNothing);
+    expect(find.text('Cyberharcèlement'), findsOneWidget);
+    expect(find.text('En cours'), findsWidgets);
+  });
+
+  testWidgets('timeline shows reception and pending resolution', (tester) async {
+    await tester.pumpWidget(buildPage());
+
+    await submitCode(tester, 'HVN-TEST');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Signalement reçu'), findsOneWidget);
+    expect(find.text('Résolution'), findsOneWidget);
+  });
+
+  testWidgets('closed report has no pending resolution step', (tester) async {
+    await tester.pumpWidget(buildPage(track: (_) async => fakeReport(status: 'CLOSED')));
+
+    await submitCode(tester, 'HVN-TEST');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Clôturé'), findsOneWidget);
+    expect(find.text('Résolution'), findsNothing);
+  });
+
+  testWidgets('unknown code shows the API error and stays on entry screen', (tester) async {
+    await tester.pumpWidget(buildPage(track: (_) async => throw Exception('Code de suivi introuvable')));
+
+    await submitCode(tester, 'HVN-NOPE');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Code de suivi introuvable'), findsOneWidget);
+    expect(find.text('Suivi du signalement'), findsNothing);
+    expect(find.text('Accéder au suivi'), findsOneWidget);
   });
 
   testWidgets('tracking view shows Contacter établissement button', (tester) async {
     await tester.pumpWidget(buildPage());
 
-    await tester.enterText(find.byType(TextField), 'HVN-TEST');
-    await tester.tap(find.text('Accéder au suivi'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 700));
+    await submitCode(tester, 'HVN-TEST');
+    await tester.pumpAndSettle();
 
     expect(find.textContaining("Contacter l'établissement"), findsOneWidget);
-  });
-
-  testWidgets('tracking view shows Situation prise en charge card', (tester) async {
-    await tester.pumpWidget(buildPage());
-
-    await tester.enterText(find.byType(TextField), 'HVN-TEST');
-    await tester.tap(find.text('Accéder au suivi'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 700));
-
-    expect(find.text('Situation prise en charge'), findsOneWidget);
   });
 
   testWidgets('contact dialog shows school info', (tester) async {
     await tester.pumpWidget(buildPage());
 
-    await tester.enterText(find.byType(TextField), 'HVN-TEST');
-    await tester.tap(find.text('Accéder au suivi'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 700));
+    await submitCode(tester, 'HVN-TEST');
+    await tester.pumpAndSettle();
 
     await tester.tap(find.textContaining("Contacter l'établissement"));
     await tester.pumpAndSettle();

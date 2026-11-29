@@ -117,6 +117,21 @@ class ApiService {
       }
     }
 
+    // Consultation sans compte d'un signalement par son code de suivi
+    // (portail parent). Ne retourne jamais l'identité de l'élève ni le
+    // contenu des messages/suivis — uniquement statut, type, gravité et
+    // une timeline de changements de statut.
+    Future<Map<String, dynamic>> trackReport(String code) async {
+      final response = await http.get(
+        Uri.parse('$baseUrl/reports/track?code=${Uri.encodeQueryComponent(code)}'),
+      );
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+      final error = jsonDecode(response.body);
+      throw Exception(error['error'] ?? 'Erreur lors de la recherche du signalement');
+    }
+
     Future<Map<String, String>> submitReport({
       required String token,
       required String mode,
