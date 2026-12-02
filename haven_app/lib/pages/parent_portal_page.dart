@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 
+import '../services/api_service.dart';
 import '../theme/app_colors.dart';
 
 /// Écran 15 · Portail parents — accès par code de suivi.
-/// Deux états : saisie du code → vue suivi (données simulées pour la démo).
+/// Deux états : saisie du code → vue suivi, alimentée par
+/// GET /api/reports/track (consultation sans compte, cf. rapport_bugs.md).
 class ParentPortalPage extends StatefulWidget {
-  const ParentPortalPage({super.key});
+  /// Source des données de suivi. Par défaut l'API ; remplaçable dans les tests.
+  final Future<Map<String, dynamic>> Function(String code)? trackReport;
+
+  const ParentPortalPage({super.key, this.trackReport});
 
   @override
   State<ParentPortalPage> createState() => _ParentPortalPageState();
@@ -15,13 +20,21 @@ class _ParentPortalPageState extends State<ParentPortalPage> {
   final _codeController = TextEditingController();
   bool _accessed = false;
   bool _loading = false;
+  Map<String, dynamic>? _report;
 
-  static const _steps = [
-    _Step(label: 'Reçu',             sub: "Aujourd'hui · 8:42", done: true),
-    _Step(label: 'Lu par l\'équipe', sub: "Aujourd'hui · 9:15", done: true),
-    _Step(label: 'Enquête en cours', sub: 'Prochaine étape : RDV mardi 14:00', done: true, active: true),
-    _Step(label: 'Résolution',       sub: '',                   done: false),
-  ];
+  static const _typeLabels = {
+    'PHYSICAL': 'Violence physique',
+    'VERBAL':   'Violence verbale',
+    'SEXUAL':   'Violence sexuelle',
+    'CYBER':    'Cyberharcèlement',
+    'OTHER':    'Autre',
+  };
+
+  static const _statusLabels = {
+    'PENDING':     'En attente',
+    'IN_PROGRESS': 'En cours',
+    'CLOSED':      'Clôturé',
+  };
 
   @override
   void dispose() {
@@ -38,9 +51,56 @@ class _ParentPortalPageState extends State<ParentPortalPage> {
       return;
     }
     setState(() => _loading = true);
-    // Simulation d'une requête réseau — la page de suivi affiche des données mock.
-    await Future.delayed(const Duration(milliseconds: 600));
-    if (mounted) setState(() { _loading = false; _accessed = true; });
+    try {
+      final track = widget.trackReport ?? ApiService().trackReport;
+      final report = await track(code);
+      if (!mounted) return;
+      setState(() { _loading = false; _accessed = true; _report = report; });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    }
+  }
+
+  List<_Step> _buildSteps() {
+    final report = _report;
+    if (report == null) return const [];
+
+    final createdAt = DateTime.parse(report['createdAt'] as String).toLocal();
+    final timeline = (report['timeline'] as List<dynamic>? ?? []);
+    final status = report['status'] as String;
+
+    final steps = <_Step>[
+      _Step(label: 'Signalement reçu', sub: _formatDateTime(createdAt), done: true),
+    ];
+    for (final entry in timeline) {
+      final at = DateTime.parse(entry['at'] as String).toLocal();
+      final entryStatus = entry['status'] as String;
+      steps.add(_Step(
+        label: _statusLabels[entryStatus] ?? entryStatus,
+        sub: _formatDateTime(at),
+        done: true,
+      ));
+    }
+    if (steps.isNotEmpty) {
+      final last = steps.removeLast();
+      steps.add(_Step(label: last.label, sub: last.sub, done: true, active: status != 'CLOSED'));
+    }
+    if (status != 'CLOSED') {
+      steps.add(const _Step(label: 'Résolution', sub: '', done: false));
+    }
+    return steps;
+  }
+
+  static String _formatDateTime(DateTime d) {
+    const mois = ['jan.', 'fév.', 'mars', 'avr.', 'mai', 'juin',
+                   'juil.', 'août', 'sep.', 'oct.', 'nov.', 'déc.'];
+    final h = d.hour.toString().padLeft(2, '0');
+    final m = d.minute.toString().padLeft(2, '0');
+    return '${d.day} ${mois[d.month - 1]} · $h:$m';
   }
 
   @override
@@ -211,6 +271,12 @@ class _ParentPortalPageState extends State<ParentPortalPage> {
   // ─── Vue suivi ────────────────────────────────────────────────────────────
 
   Widget _buildTracking() {
+    final report = _report!;
+    final status = report['status'] as String;
+    final type = report['type'] as String;
+    final updatedAt = DateTime.parse(report['updatedAt'] as String).toLocal();
+    final steps = _buildSteps();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -259,9 +325,9 @@ class _ParentPortalPageState extends State<ParentPortalPage> {
                         children: [
                           const Icon(Icons.flag_outlined, size: 16, color: AppColors.corduroy),
                           const SizedBox(width: 8),
-                          const Text(
-                            'Situation prise en charge',
-                            style: TextStyle(fontSize: 13, color: AppColors.corduroy, fontWeight: FontWeight.w500),
+                          Text(
+                            _typeLabels[type] ?? type,
+                            style: const TextStyle(fontSize: 13, color: AppColors.corduroy, fontWeight: FontWeight.w500),
                           ),
                           const Spacer(),
                           Container(
@@ -270,9 +336,9 @@ class _ParentPortalPageState extends State<ParentPortalPage> {
                               color: AppColors.grannySmith,
                               borderRadius: BorderRadius.circular(20),
                             ),
-                            child: const Text(
-                              'en cours',
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.racingGreen),
+                            child: Text(
+                              _statusLabels[status] ?? status,
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.racingGreen),
                             ),
                           ),
                         ],
@@ -280,23 +346,15 @@ class _ParentPortalPageState extends State<ParentPortalPage> {
                       const SizedBox(height: 12),
                       const Divider(height: 1, color: AppColors.hairline),
                       const SizedBox(height: 12),
-                      const Row(
+                      Row(
                         children: [
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Référent', style: TextStyle(fontSize: 11, color: AppColors.corduroy)),
-                                Text('Mme Roussel · CPE', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.racingGreen)),
-                              ],
-                            ),
-                          ),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Dernière MAJ', style: TextStyle(fontSize: 11, color: AppColors.corduroy)),
-                                Text("Auj. · 9:15", style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.racingGreen)),
+                                const Text('Dernière mise à jour', style: TextStyle(fontSize: 11, color: AppColors.corduroy)),
+                                Text(_formatDateTime(updatedAt),
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.racingGreen)),
                               ],
                             ),
                           ),
@@ -317,8 +375,8 @@ class _ParentPortalPageState extends State<ParentPortalPage> {
                   ),
                   child: Column(
                     children: [
-                      for (int i = 0; i < _steps.length; i++)
-                        _TimelineRow(step: _steps[i], isLast: i == _steps.length - 1),
+                      for (int i = 0; i < steps.length; i++)
+                        _TimelineRow(step: steps[i], isLast: i == steps.length - 1),
                     ],
                   ),
                 ),

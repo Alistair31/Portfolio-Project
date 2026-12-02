@@ -408,25 +408,25 @@ At the end of each sprint, the team demonstrates completed features to stakehold
 
 ---
 
-### Post-Sprint 3 — Fonctionnalités additionnelles (hors plan initial)
+### Post-Sprint 3 — Additional Features (outside initial plan)
 
-Plusieurs fonctionnalités ont été livrées après la clôture du Sprint 3 et n'étaient pas prévues dans le plan de sprints ci-dessus :
+Several features were delivered after Sprint 3 closed and were not planned in the sprint plan above:
 
-| Fonctionnalité | État | Détails |
+| Feature | Status | Details |
 | --- | --- | --- |
-| Messagerie élève ↔ staff | ✅ Livré | Voir Bug #25 ci-dessus. `ExchangePage` (élève) et section "Conversation" de `StaffReportDetailPage` (staff). |
-| Rôle Parent (inscription, lien élève, consultation) | ✅ Livré | `POST /api/auth/register/parent`, modèle `ParentStudentLink`, `parent_home_page.dart` / `parent_portal_page.dart`. Non couvert par le plan de sprint initial (student/staff uniquement). |
-| Notifications push (FCM) | ✅ Livré côté backend | `auth/fcm/route.ts`, `lib/push.ts`, token FCM géré dans `ApiService`. L'UI de notifications in-app reste non implémentée (bouton `onNotifications` toujours no-op dans `student_home_page.dart`) — cette partie du constat Sprint 3 reste valide. |
-| Refresh tokens + rate limiting | ✅ Livré | Rotation des refresh tokens (`auth/refresh`, `auth/logout`), et rate limiting (`lib/rateLimit.ts`) sur `login`, `register`, `register/parent` et les routes `admin/*`. |
-| Deuxième audit de sécurité (S5-S12) | ✅ Livré | Voir `rapport_bugs.md` — brute force `parentCode`, rate limiting admin, stockage sécurisé des tokens (`flutter_secure_storage`), `allowBackup`, signature de release, incohérence de version Prisma post-fusion. |
-| Factorisation `requireRole()`/`jsonError()` côté backend | ✅ Livré | `haven_backend/src/lib/auth.ts` — élimine la duplication du tableau `STAFF_ROLES` et du boilerplate 401/403 sur `stats/route.ts`, `stats/timeline/route.ts`, `reports/[id]/route.ts`, `reports/[id]/messages/route.ts`. |
-| Rôle-based routing (`homeForRole`) | ✅ Livré | Voir Bug #27 ci-dessus. |
-| Polling de la messagerie en direct | ✅ Livré | Voir Bug #28 ci-dessus. |
-| Troisième audit de sécurité (S13) | ✅ Livré | Voir `rapport_bugs.md` — aucune route de signalement/messagerie n'était protégée par rate limiting ; un compte compromis pouvait harceler via son propre canal de signalement. `rateLimitKeyForUser()` ajouté et appliqué aux 5 routes concernées (création, statut, escalade, messagerie ×2). |
-| Diagramme d'architecture (Stage 3) mis à jour | ✅ Livré | `Images/arch.svg` régénéré pour refléter le rôle Parent, l'authentification JWT + refresh tokens, le rate limiting et l'anonymisation ; source Mermaid conservée dans `Images/arch.mmd`. |
-| Lisibilité sur tablette | ✅ Livré | `lib/theme/responsive.dart` — `Responsive.boostedTextScaler()` branché une seule fois dans `main.dart` (`MaterialApp.builder`) : combine le `TextScaler` système (accessibilité) avec un boost ×1.15 au-delà de 600dp de `shortestSide`, sans toucher aux 250+ `TextStyle(fontSize:...)` codés en dur. `Responsive.scale()` disponible pour les dimensions (padding, icônes) à adopter au cas par cas sur les écrans retouchés — pas rétrofité automatiquement sur l'existant. Tests : `test/responsive_test.dart`. |
+| Student ↔ staff messaging | ✅ Delivered | See Bug #25 above. `ExchangePage` (student) and the "Conversation" section of `StaffReportDetailPage` (staff). |
+| Parent role (registration, student link, viewing) | ✅ Delivered | `POST /api/auth/register/parent`, `ParentStudentLink` model, `parent_home_page.dart` / `parent_portal_page.dart`. Not covered by the initial sprint plan (student/staff only). |
+| Push notifications (FCM) | ✅ Delivered on backend | `auth/fcm/route.ts`, `lib/push.ts`, FCM token managed in `ApiService`. The in-app notification UI is still not implemented (the `onNotifications` button remains a no-op in `student_home_page.dart`) — this part of the Sprint 3 finding still stands. |
+| Refresh tokens + rate limiting | ✅ Delivered | Refresh token rotation (`auth/refresh`, `auth/logout`), and rate limiting (`lib/rateLimit.ts`) on `login`, `register`, `register/parent` and the `admin/*` routes. |
+| Second security audit (S5-S12) | ✅ Delivered | See `rapport_bugs.md` — `parentCode` brute force, admin rate limiting, secure token storage (`flutter_secure_storage`), `allowBackup`, release signing, Prisma version mismatch after merge. |
+| Backend `requireRole()`/`jsonError()` factoring | ✅ Delivered | `haven_backend/src/lib/auth.ts` — eliminates duplication of the `STAFF_ROLES` array and 401/403 boilerplate across `stats/route.ts`, `stats/timeline/route.ts`, `reports/[id]/route.ts`, `reports/[id]/messages/route.ts`. |
+| Role-based routing (`homeForRole`) | ✅ Delivered | See Bug #27 above. |
+| Live messaging polling | ✅ Delivered | See Bug #28 above. |
+| Third security audit (S13) | ✅ Delivered | See `rapport_bugs.md` — no reporting/messaging route was protected by rate limiting; a compromised account could harass via its own reporting channel. `rateLimitKeyForUser()` added and applied to the 5 affected routes (creation, status, escalation, messaging ×2). |
+| Architecture diagram (Stage 3) updated | ✅ Delivered | `Images/arch.svg` regenerated to reflect the Parent role, JWT authentication + refresh tokens, rate limiting, and anonymization; Mermaid source kept in `Images/arch.mmd`. |
+| Tablet readability | ✅ Delivered | `lib/theme/responsive.dart` — `Responsive.boostedTextScaler()` wired once in `main.dart` (`MaterialApp.builder`): combines the system `TextScaler` (accessibility) with a ×1.15 boost above 600dp `shortestSide`, without touching the 250+ hardcoded `TextStyle(fontSize:...)` instances. `Responsive.scale()` available for dimensions (padding, icons) to be adopted case-by-case on revisited screens — not automatically retrofitted onto existing ones. Tests: `test/responsive_test.dart`. |
 
-**À noter pour la suite :** ces livraisons n'ayant pas été planifiées, elles n'ont pas de critères d'acceptation formels ni de couverture dans les Suites de tests 1-5 ci-dessous (toujours `_TBD_`).
+**Note for follow-up:** since these deliveries were not planned, they have no formal acceptance criteria nor coverage in Test Suites 1-5 below (still `_TBD_`).
 
 ---
 
@@ -520,6 +520,5 @@ The goal is to verify that the Flutter frontend, the Next.js backend, and the Po
 | Sprint 2 Retrospective | Section 3 of this document ✅ |
 | Sprint 3 Retrospective | Section 3 of this document ✅ |
 | Sprint Planning | Section 0 of this document |
-| Bug Tracking | `rapport_bugs.md` in the repository root |
 | Testing Evidence | Section 4 of this document — _to be filled as tests are executed_ |
 | Production Environment | _to be updated at deployment_ |

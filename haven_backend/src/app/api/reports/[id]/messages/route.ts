@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { requireRole, STAFF_ROLES } from '@/lib/auth'
 import { rateLimit, rateLimitKeyForUser } from '@/lib/rateLimit'
 import { sendPushToUsers } from '@/lib/push'
+import { resolveStaffSchool } from '@/lib/staffScope'
 
 // ---------------------------------------------------------------------------
 // POST /api/reports/[id]/messages
@@ -47,9 +48,8 @@ export async function POST(
   const { id } = await params
 
   try {
-    const staffUser = user.role !== 'RECTORAT'
-      ? await db.user.findUnique({ where: { id: user.id }, select: { schoolCode: true } })
-      : null
+    const staffSchool = await resolveStaffSchool(user)
+    if (staffSchool instanceof Response) return staffSchool
 
     const report = await db.report.findUnique({
       where: { id },
@@ -68,7 +68,7 @@ export async function POST(
     }
 
     // Cloisonnement par établissement (le RECTORAT voit toutes les écoles).
-    if (staffUser && report.author.schoolCode !== staffUser.schoolCode) {
+    if (staffSchool && report.author.schoolCode !== staffSchool) {
       return new Response(JSON.stringify({ error: 'Accès refusé' }), {
         status: 403,
         headers: { 'Content-Type': 'application/json' },

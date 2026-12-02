@@ -426,3 +426,122 @@
 - Escalade : 15 / 5 min / utilisateur
 
 Chaque dépassement retourne `429` avec un en-tête `Retry-After`, sur le même modèle que les routes déjà protégées.
+
+---
+
+## Audit de sécurité — Quatrième passe (2026-10-01)
+
+### S14. Un membre du staff supprimé voyait les signalements de tous les établissements ✅ RÉSOLU
+
+**Fichiers :** `haven_backend/src/lib/staffScope.ts` (nouveau), `src/app/api/reports/route.ts` (GET), `reports/[id]/route.ts` (GET, PATCH), `reports/[id]/messages/route.ts`, `stats/route.ts`, `stats/timeline/route.ts`
+**Sévérité :** HIGH | **Confiance :** 9/10
+**Description :** Pour cloisonner un TEACHER ou un DIRECTOR_CPE à son école, chaque route relisait le compte en base puis filtrait avec `staffUser && …`. Si le compte n'était plus trouvé, `staffUser` valait `null` et la condition était simplement ignorée : **aucun filtre par école n'était appliqué**. Dans `stats/route.ts`, `author: { schoolCode: undefined }` produisait le même effet (Prisma ignore un filtre `undefined`).
+**Scénario :** un professeur est supprimé (départ, compte compromis). Son access token JWT reste valide jusqu'à 1 h, car un JWT ne peut pas être révoqué avant son expiration. Pendant cette heure, `GET /api/reports` lui renvoyait les signalements de son niveau dans **tous** les établissements, et il pouvait les lire, changer leur statut et y répondre.
+**Impact :** fuite de signalements de harcèlement (données sensibles de mineurs) hors de l'établissement concerné : contrôle d'accès défaillant, catégorie n°1 de l'OWASP Top 10 (A01 Broken Access Control).
+**Correction appliquée :** Nouveau helper `resolveStaffSchool(user)`, sur le modèle de `requireRole` :
+- RECTORAT → `null` (aucun cloisonnement, comportement voulu) ;
+- autre rôle → le code de son école ;
+- compte introuvable ou sans école → `Response` 403 renvoyée telle quelle.
+
+Les 6 handlers l'utilisent ; le cloisonnement ne peut plus « sauter » silencieusement. Principe appliqué : en cas de doute, on refuse (*fail closed*) plutôt que d'autoriser.
+**Tests :** `tests/api/access-control.test.ts` — un professeur supprimé reçoit 403 et la base n'est jamais interrogée ; la liste est toujours filtrée sur l'école du professeur.
+
+---
+
+### S15. `User.schoolCode` n'était pas une clé étrangère vers `School` ✅ RÉSOLU (migration à appliquer)
+
+**Fichiers :** `haven_backend/prisma/schema.prisma`, `prisma/migrations/20261001120000_link_user_school/migration.sql`, `src/app/api/auth/register/parent/route.ts`, `src/lib/anonymize.ts`, `src/app/api/stats/route.ts`, `haven_app/lib/pages/admin/admin_page.dart`
+**Sévérité :** MEDIUM | **Confiance :** 9/10
+**Description :** `User.schoolCode` était un simple texte. La table `School` n'avait aucune relation avec le reste du modèle. La cohérence reposait uniquement sur la vérification faite dans `register` et `admin/users`. Les parents étaient enregistrés avec `schoolCode = ''` (chaîne vide) faute de mieux.
+**Impact :** rien n'empêchait en base un code d'école inexistant (seed, script, correction manuelle). Supprimer ou renommer une école laissait des comptes orphelins, invisibles de tout le staff. C'est aussi un défaut de modélisation (intégrité référentielle) que le jury relève facilement sur un MCD.
+**Correction appliquée :**
+- `schoolCode String?` + relation `school School? @relation(fields: [schoolCode], references: [code], onDelete: Restrict)`, et `users User[]` côté `School`.
+- `onDelete: Restrict` : PostgreSQL refuse de supprimer une école à laquelle des comptes sont encore rattachés. `ON UPDATE CASCADE` : renommer un code d'école met à jour les comptes.
+- `NULL` remplace la chaîne vide pour « pas d'établissement » (parents) : une clé étrangère accepte NULL mais refuserait une chaîne vide, qui ne correspond à aucune école. La migration convertit les valeurs vides existantes.
+- Adaptations : inscription parent (`schoolCode: null`), type de `applyAnonymity`, repli `'INCONNU'` dans les statistiques du Rectorat, affichage `—` au lieu de `null` dans la page admin Flutter.
+
+**Vérification :** testée sur une base PostgreSQL locale jetable (`prisma dev`). La contrainte est bien créée (`ON UPDATE CASCADE ON DELETE RESTRICT`), un code d'école inconnu est refusé, une école utilisée ne peut pas être supprimée, renommer un code met à jour les comptes, et le parent `''` devient `NULL`. Contrôle préalable en lecture seule sur la base distante (2026-10-01) : 0 compte rattaché à une école inexistante, 1 parent avec `''`.
+**Déploiement :** non appliquée sur la base distante à ce jour. Procédure : voir n°32 (la migration de rattrapage doit d'abord être marquée comme appliquée).
+
+---
+
+### S16. Aucun en-tête de sécurité HTTP ✅ RÉSOLU
+
+**Fichier :** `haven_backend/next.config.ts`
+**Sévérité :** LOW | **Confiance :** 8/10
+**Description :** Le backend renvoyait les en-têtes par défaut de Next.js, dont `X-Powered-By: Next.js` qui indique la technologie utilisée, et aucun en-tête de durcissement.
+**Correction appliquée :** fonction `headers()` dans `next.config.ts` et `poweredByHeader: false`.
+
+| En-tête | Protège contre |
+| --- | --- |
+| `Strict-Transport-Security` | Retour en HTTP non chiffré (attaque de l'homme du milieu) |
+| `X-Content-Type-Options: nosniff` | Interprétation d'une réponse comme script |
+| `X-Frame-Options: DENY` | Clickjacking (site affiché dans une iframe) |
+| `Referrer-Policy` | Fuite d'URL contenant un identifiant vers un site tiers |
+| `Permissions-Policy` | Accès caméra/micro/géolocalisation |
+| `Content-Security-Policy: default-src 'none'` (sur `/api/*`) | Chargement de toute ressource depuis une réponse JSON |
+| `Cache-Control: no-store` (sur `/api/*`) | Données personnelles conservées dans un cache partagé |
+
+**Limite :** HSTS n'a d'effet qu'en HTTPS. Le reverse proxy de production doit donc terminer TLS (voir `DEPLOIEMENT.md`).
+
+---
+
+## 29. `zod` utilisé partout mais absent de `package.json`
+
+**Fichier :** `haven_backend/package.json`
+**Erreur :** Toutes les routes importent `zod` pour valider les entrées, mais le paquet n'était pas déclaré dans les dépendances. Il n'était présent dans `node_modules` que comme dépendance transitive d'un autre paquet.
+**Impact :** un `npm ci` sur une machine neuve, ou une mise à jour de la dépendance qui l'apportait, pouvait faire disparaître `zod` ou en changer la version majeure. Tout le backend tombait alors (`Module not found`), y compris la validation des entrées, première ligne de défense contre les données malveillantes.
+**Correction :** `npm install zod@^4` — `zod` est maintenant une dépendance directe et sa version est figée dans `package-lock.json`.
+**Remarque :** `npm audit` signale encore 21 vulnérabilités dans l'arbre de dépendances (dont 1 critique). Elles sont à traiter séparément, car `npm audit fix --force` peut introduire des changements majeurs.
+
+---
+
+## 30. Aucun test automatisé côté backend
+
+**Fichiers :** `haven_backend/vitest.config.ts`, `haven_backend/tests/**`, script `npm test`
+**Erreur :** L'app Flutter avait 11 fichiers de tests, le backend aucun. Les mécanismes de sécurité (JWT, anonymisation, HMAC, rate limiting, cloisonnement) n'étaient vérifiés qu'à la main.
+**Impact :** une régression de sécurité pouvait passer inaperçue. Le bug S14 en est l'exemple : rien ne testait le cas d'un compte staff supprimé.
+**Correction :** ajout de **Vitest** et de 34 tests (`npm test`) :
+- `tests/lib/auth.test.ts` — token falsifié ou expiré refusé, 401/403 de `requireRole`, refresh token jamais stocké en clair ;
+- `tests/lib/security-helpers.test.ts` — 4 niveaux d'anonymat, hash d'intégrité qui change dès qu'un champ est modifié, rate limiting et réouverture de la fenêtre, secret admin ;
+- `tests/api/access-control.test.ts` — un élève ne lit pas le signalement d'un autre, `authorId` jamais renvoyé, même erreur pour un email inconnu (pas d'énumération), 429 à la 6e tentative de connexion, régression S14.
+
+La base de données est remplacée par un faux objet (`vi.mock('@/lib/db')`) : les tests tournent en moins d'une seconde, sans PostgreSQL ni secrets réels.
+
+---
+
+## 31. Aucune procédure de déploiement ni intégration continue
+
+**Fichiers :** `DEPLOIEMENT.md`, `haven_backend/Dockerfile`, `haven_backend/.dockerignore`, `haven_backend/.env.example`, `haven_backend/.gitignore`, `.github/workflows/ci.yml`
+**Erreur :** Le README expliquait comment lancer le projet en développement, mais rien ne décrivait une mise en production. Les variables d'environnement nécessaires n'étaient listées nulle part (le `.gitignore` excluait tout fichier `.env*`, y compris un éventuel modèle).
+**Impact :** déploiement non reproductible, risque d'oublier un secret ou d'exécuter `migrate dev`/`migrate reset` (destructeurs) sur la base de production.
+**Correction :**
+- `DEPLOIEMENT.md` : architecture cible, variables d'environnement, vérifications, déploiement Docker et sans Docker, migrations, sauvegardes `pg_dump`, build Android/iOS, retour arrière, limites connues.
+- `Dockerfile` en 2 étapes (build puis exécution), utilisateur non-root, `prisma migrate deploy` au démarrage.
+- `.env.example` : modèle sans secrets ; exception `!.env.example` ajoutée au `.gitignore`.
+- `.github/workflows/ci.yml` : à chaque push sur `main`/`dev` et à chaque pull request, `tsc` + `npm test` côté backend, `flutter analyze` + `flutter test` côté app.
+
+**Non vérifié :** la construction de l'image Docker n'a pas pu être testée (Docker Desktop ne démarrait pas sur le poste) : à lancer une fois avec `docker build -t haven-backend .`.
+
+---
+
+## 32. L'historique des migrations ne recréait pas le schéma (`db push` sans migration)
+
+**Fichier :** `haven_backend/prisma/migrations/20261001110000_sync_schema_drift/migration.sql` (nouveau)
+**Erreur :** Plusieurs évolutions du schéma avaient été appliquées à la base distante avec `npx prisma db push`, qui modifie la base **sans créer de fichier de migration** : rôle `PARENT`, colonne `User.parentCode`, tables `RefreshToken` et `ParentStudentLink`, et passage de toutes les clés étrangères en `ON DELETE CASCADE`. Découvert en rejouant les 12 migrations sur une base vierge pour tester S15 : `prisma migrate diff` montrait tous ces écarts. La base distante, elle, était conforme au schéma (vérifié en lecture seule).
+**Impact :** tout déploiement sur une base neuve (nouvel environnement, conteneur Docker, CI, poste d'un nouveau développeur) obtenait un schéma incomplet. Connexion (pas de table `RefreshToken`), comptes parents et suppression de compte (pas de cascade, erreur de clé étrangère) étaient cassés. L'erreur était invisible tant qu'on ne travaillait que sur la base distante.
+**Correction :** migration de rattrapage générée par `prisma migrate diff` entre l'état produit par les migrations et `schema.prisma`, datée juste avant `link_user_school`.
+**Vérification (bases locales jetables) :**
+- base vierge → les 14 migrations s'appliquent et `prisma migrate diff` ne trouve **aucune différence** avec `schema.prisma` ;
+- simulation de la base distante (12 migrations + `db push` + un parent avec `''`) → procédure ci-dessous appliquée, parent converti en `NULL`, aucune différence finale.
+
+**Procédure pour la base distante** (elle contient déjà les objets de la migration de rattrapage, qui ne doit donc pas y être exécutée) :
+
+```bash
+cd haven_backend
+npx prisma migrate resolve --applied 20261001110000_sync_schema_drift   # marque comme appliquée sans l'exécuter
+npx prisma migrate deploy                                               # applique uniquement link_user_school
+npx prisma migrate status                                               # doit afficher "Database schema is up to date"
+```
+
+**Prévention :** ne plus utiliser `prisma db push` sur une base partagée ; toujours passer par `npx prisma migrate dev --name <nom>`, qui crée le fichier de migration à committer.

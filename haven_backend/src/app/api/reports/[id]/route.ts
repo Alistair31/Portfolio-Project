@@ -4,6 +4,7 @@ import { applyAnonymity } from '@/lib/anonymize'
 import { requireRole, STAFF_ROLES } from '@/lib/auth'
 import { rateLimit, rateLimitKeyForUser } from '@/lib/rateLimit'
 import { sendPushToUsers } from '@/lib/push'
+import { resolveStaffSchool } from '@/lib/staffScope'
 
 // ---------------------------------------------------------------------------
 // GET /api/reports/[id]
@@ -20,9 +21,8 @@ export async function GET(
   const { id } = await params
 
   try {
-    const staffUser = user.role !== 'RECTORAT'
-      ? await db.user.findUnique({ where: { id: user.id }, select: { schoolCode: true } })
-      : null
+    const staffSchool = await resolveStaffSchool(user)
+    if (staffSchool instanceof Response) return staffSchool
 
     const report = await db.report.findUnique({
       where: { id },
@@ -78,7 +78,7 @@ export async function GET(
     }
 
     const { schoolCode: authorSchoolCode, ...authorForResponse } = report.author
-    if (staffUser && authorSchoolCode !== staffUser.schoolCode) {
+    if (staffSchool && authorSchoolCode !== staffSchool) {
       return new Response(JSON.stringify({ error: 'Accès refusé' }), {
         status: 403,
         headers: { 'Content-Type': 'application/json' },
@@ -166,9 +166,8 @@ export async function PATCH(
   const { status, notes } = result.data
 
   try {
-    const staffUser = user.role !== 'RECTORAT'
-      ? await db.user.findUnique({ where: { id: user.id }, select: { schoolCode: true } })
-      : null
+    const staffSchool = await resolveStaffSchool(user)
+    if (staffSchool instanceof Response) return staffSchool
 
     const report = await db.report.findUnique({
       where: { id },
@@ -187,7 +186,7 @@ export async function PATCH(
       })
     }
 
-    if (staffUser && report.author.schoolCode !== staffUser.schoolCode) {
+    if (staffSchool && report.author.schoolCode !== staffSchool) {
       return new Response(JSON.stringify({ error: 'Accès refusé' }), {
         status: 403,
         headers: { 'Content-Type': 'application/json' },

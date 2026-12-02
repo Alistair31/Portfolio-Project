@@ -6,6 +6,7 @@ import { computeIntegrityHash } from '@/lib/integrity'
 import { extractUser } from '@/lib/auth'
 import { rateLimit, rateLimitKeyForUser } from '@/lib/rateLimit'
 import { sendPushToUsers } from '@/lib/push'
+import { resolveStaffSchool } from '@/lib/staffScope'
 
 // Cf. rapport_bugs.md S13 — sans limite, un compte élève pouvait noyer la
 // file de triage du staff sous de faux signalements.
@@ -145,14 +146,13 @@ export async function GET(request: Request) {
   try {
     // Le Rectorat voit tous les signalements qui lui sont destinés, toutes écoles confondues.
     // Les autres rôles sont limités à leur propre établissement.
-    const staffUser = user.role !== 'RECTORAT'
-      ? await db.user.findUnique({ where: { id: user.id }, select: { schoolCode: true } })
-      : null
+    const staffSchool = await resolveStaffSchool(user)
+    if (staffSchool instanceof Response) return staffSchool
 
     const reports = await db.report.findMany({
       where: {
         targetLevel: user.role as 'TEACHER' | 'DIRECTOR_CPE' | 'RECTORAT',
-        ...(staffUser && { author: { schoolCode: staffUser.schoolCode } }),
+        ...(staffSchool && { author: { schoolCode: staffSchool } }),
         // Filtres optionnels — undefined = Prisma ignore le champ
         ...(statusFilter  && { status:       statusFilter }),
         ...(typeFilter    && { type:         typeFilter }),
