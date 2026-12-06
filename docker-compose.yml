@@ -1,0 +1,66 @@
+# Lancement local de l'API Haven avec sa propre base PostgreSQL.
+# Pour le développement et les démonstrations : la production suit DEPLOIEMENT.md.
+#
+# Depuis la racine du dépôt :
+#   docker compose up -d --build        construit l'image, lance la base puis l'API
+#   docker compose run --rm seed        une seule fois : établissements et comptes staff de démonstration
+#   docker compose logs -f api          suivre les logs de l'API
+#   docker compose down                 arrêter (les données restent dans le volume)
+#   docker compose down -v              arrêter et effacer la base locale
+#
+# L'API est ensuite disponible sur http://localhost:3000/api.
+
+name: haven
+
+# Adresse de la base locale. Elle remplace le DATABASE_URL de haven_backend/.env :
+# les conteneurs ne se connectent jamais à une base distante.
+x-local-db: &local-db
+  DATABASE_URL: postgresql://haven:haven@db:5432/haven
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: haven
+      # Mot de passe de démonstration : la base n'est pas publiée sur l'hôte,
+      # seuls les conteneurs de ce fichier peuvent la joindre.
+      POSTGRES_PASSWORD: haven
+      POSTGRES_DB: haven
+    volumes:
+      - haven-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U haven -d haven"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ./haven_backend
+    image: haven-backend
+    # Les secrets (JWT_SECRET, REPORT_INTEGRITY_SECRET, ADMIN_SECRET…) viennent de .env.
+    env_file: ./haven_backend/.env
+    environment: *local-db
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Données de démonstration (npx prisma db seed). Le seed a besoin des outils de
+  # développement : il tourne dans l'étape « build » du Dockerfile, pas dans l'image finale.
+  seed:
+    build:
+      context: ./haven_backend
+      target: build
+    image: haven-backend:build
+    env_file: ./haven_backend/.env
+    environment: *local-db
+    command: ["npx", "prisma", "db", "seed"]
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["seed"]
+
+volumes:
+  haven-data:

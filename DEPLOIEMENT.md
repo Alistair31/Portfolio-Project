@@ -68,6 +68,18 @@ curl -I https://api.mon-domaine.fr/api/schools
 
 La réponse doit contenir `Strict-Transport-Security`, `X-Content-Type-Options: nosniff` et ne pas contenir `X-Powered-By`.
 
+### En local : Docker Compose
+
+Pour développer ou faire une démonstration, `docker-compose.yml` (à la racine du dépôt) lance l'API avec sa propre base PostgreSQL :
+
+```bash
+docker compose up -d --build     # base + API sur http://localhost:3000/api
+docker compose run --rm seed     # une seule fois : établissements et comptes de démonstration
+docker compose down              # arrêt ; ajouter -v pour effacer la base locale
+```
+
+Les secrets sont lus dans `haven_backend/.env`, mais `DATABASE_URL` y est remplacé par la base du conteneur `db` : ce lancement ne touche jamais la base distante. À l'inverse, la commande `docker run --env-file .env` ci-dessus utilise la base indiquée dans `.env` et y applique les migrations au démarrage.
+
 ## 6. Déploiement du backend sans Docker
 
 ```bash
